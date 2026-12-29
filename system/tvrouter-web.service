@@ -1,0 +1,16 @@
+[Unit]
+Description=TV router VPN controller + web UI
+After=network-online.target tvrouter-net.service dnsmasq.service
+Wants=network-online.target
+Requires=tvrouter-net.service
+
+[Service]
+WorkingDirectory=/opt/tvrouter/app
+Environment=WAN_IF=wan0 LAN_IF=tv0 TV_NET=10.42.0.0/24 PIA_CA_CERT=/opt/tvrouter/system/pia-ca.rsa.4096.crt
+ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 80 --no-access-log
+Restart=always
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemd-run -q --no-block /usr/local/bin/tvrouter-alert "💥 TV router – tvrouter-web (VPN controller) stopped unexpectedly ($$SERVICE_RESULT), restarting 🔄"'
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

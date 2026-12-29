@@ -1,0 +1,12 @@
+# Local deployment settings
+/deploy.local
+/system/alerts.env
+/system/lan-allow.conf
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+
+# Local tooling
+.DS_Store
+.venv/

@@ -1,0 +1,8 @@
+# Any other USB Ethernet adapter = TV side
+[Match]
+Type=ether
+Property=ID_BUS=usb
+Driver=!lan78xx
+
+[Link]
+Name=tv0

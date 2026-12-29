@@ -1,0 +1,6 @@
+# Pi 3B+ built-in Ethernet (WAN, to home router)
+[Match]
+Driver=lan78xx
+
+[Link]
+Name=wan0

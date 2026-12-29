@@ -1,0 +1,17 @@
+[Unit]
+Description=TV router base networking (sysctl, nftables, DNS seed)
+Before=dnsmasq.service tvrouter-web.service
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/sbin/sysctl -q -p /etc/sysctl.d/99-tvrouter.conf
+ExecStart=/usr/sbin/nft -f /opt/tvrouter/system/tvrouter.nft
+ExecStart=/bin/sh -c 'mkdir -p /run/tvrouter && [ -s /run/tvrouter/dns-servers.conf ] || printf "server=1.1.1.1\nserver=9.9.9.9\n" > /run/tvrouter/dns-servers.conf'
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemd-run -q --no-block /usr/local/bin/tvrouter-alert "💥 TV router – tvrouter-net (firewall/NAT) stopped unexpectedly ($$SERVICE_RESULT), TV has no internet 📵"'
+ExecStop=/usr/sbin/nft delete table inet tvrouter
+
+[Install]
+WantedBy=multi-user.target

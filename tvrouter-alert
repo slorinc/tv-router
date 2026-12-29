@@ -1,0 +1,11 @@
+#!/bin/bash
+# Load the existing Homey configuration and hand off to the shared sender.
+set -e
+ENV_FILE=/etc/tvrouter/alerts.env
+if [ -r "$ENV_FILE" ]; then
+  set -a
+  # shellcheck source=/dev/null
+  . "$ENV_FILE"
+  set +a
+fi
+exec /usr/bin/python3 /opt/tvrouter/app/alerts.py "$@"

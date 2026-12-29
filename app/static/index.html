@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>TV Router</title>
+<style>
+  :root { --bg:#111827; --card:#1f2937; --muted:#9ca3af; --fg:#f9fafb; --ok:#10b981; --warn:#f59e0b; --bad:#ef4444; --acc:#3b82f6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:var(--bg); color:var(--fg); padding:env(safe-area-inset-top) 12px 24px; }
+  h1 { font-size:1.2rem; margin:16px 4px 8px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:10px 0; }
+  .status { display:flex; align-items:center; gap:12px; }
+  .dot { width:14px; height:14px; border-radius:50%; flex:none; background:var(--muted); }
+  .dot.connected { background:var(--ok); } .dot.connecting { background:var(--acc); animation:pulse 1s infinite; }
+  .dot.fallback { background:var(--warn); } .dot.direct { background:var(--muted); }
+  @keyframes pulse { 50% { opacity:.3; } }
+  .big { font-size:1.15rem; font-weight:600; }
+  .small { color:var(--muted); font-size:.85rem; margin-top:4px; }
+  button { font:inherit; border:0; border-radius:10px; padding:12px 14px; color:var(--fg); background:#374151; }
+  button.primary { background:var(--acc); } button.danger { background:#7f1d1d; }
+  .row { display:flex; gap:8px; margin-top:10px; } .row > * { flex:1; }
+  input { font:inherit; width:100%; padding:12px; border-radius:10px; border:1px solid #374151; background:#111827; color:var(--fg); margin-top:8px; }
+  .list { list-style:none; margin:0; padding:0; }
+  .list li { display:flex; align-items:center; gap:10px; padding:12px 6px; border-bottom:1px solid #374151; }
+  .list li:last-child { border:0; }
+  .list li.active { color:var(--ok); font-weight:600; }
+  .flag { font-size:1.4rem; width:1.8rem; text-align:center; }
+  .name { flex:1; }
+  .star { background:none; padding:4px 8px; font-size:1.2rem; color:var(--muted); }
+  .star.on { color:#fbbf24; }
+  .section { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; margin:14px 6px 4px; }
+  .err { color:var(--bad); }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<h1>📺 TV Router</h1>
+
+<div class="card">
+  <div class="status">
+    <div id="dot" class="dot"></div>
+    <div style="flex:1">
+      <div id="headline" class="big">Loading…</div>
+      <div id="detail" class="small"></div>
+    </div>
+  </div>
+  <div id="ipline" class="small"></div>
+  <div class="row">
+    <button id="btnDirect" class="danger">Direct (no VPN)</button>
+    <button id="btnIp">Check IP</button>
+  </div>
+</div>
+
+<div id="credsCard" class="card hidden">
+  <div class="big">PIA login</div>
+  <div class="small">Stored on the Pi only (root-readable).</div>
+  <input id="user" placeholder="Username (p1234567)" autocomplete="username" autocapitalize="off">
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+  <div class="row"><button id="btnCreds" class="primary">Save</button></div>
+  <div id="credsMsg" class="small"></div>
+</div>
+
+<div class="card">
+  <input id="search" placeholder="Search country…" autocapitalize="off" autocomplete="off">
+  <div id="favHdr" class="section hidden">Favorites</div>
+  <ul id="favs" class="list"></ul>
+  <div class="section">All locations</div>
+  <ul id="regions" class="list"><li class="small">Loading…</li></ul>
+  <div class="row"><button id="btnCredsShow">Change PIA login</button></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let regions = [], st = null;
+let trafficSample = null, throughput = null, polling = false;
+let favs = JSON.parse(localStorage.getItem("favs") || "[]");
+
+const flag = cc => cc && cc.length === 2 ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1A5 + c.charCodeAt(0))) : "🌐";
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+function label(r) {
+  let country = r.country;
+  try { country = countryNames.of(r.country.toUpperCase()) || r.country; } catch (e) {}
+  const city = r.name.replace(/^[A-Z]{2} /, "");
+  const same = city.toLowerCase() === country.toLowerCase() || city === r.country;
+  return (same ? country : `${country} · ${city}`) + (r.geo ? " (virtual)" : "");
+}
+const fmtBytes = b => b > 1e9 ? (b/1e9).toFixed(2)+" GB" : b > 1e6 ? (b/1e6).toFixed(1)+" MB" : (b/1e3).toFixed(0)+" kB";
+const fmtRate = bps => bps >= 1e6 ? (bps/1e6).toFixed(1)+" Mbps" : (bps/1e3).toFixed(0)+" kbps";
+
+function updateTraffic(status, now) {
+  if (!status.traffic_available || !Number.isFinite(status.rx) || !Number.isFinite(status.tx)) {
+    trafficSample = throughput = null;
+    return;
+  }
+  const source = status.phase === "connected"
+    ? `connected:${status.connection?.since}:${status.connection?.peer_ip}`
+    : status.phase;
+  const previous = trafficSample;
+  const bypass = status.phase === "connected" && status.bypass &&
+    Number.isFinite(status.bypass.rx) && Number.isFinite(status.bypass.tx) ? status.bypass : null;
+  trafficSample = { source, rx: status.rx, tx: status.tx, bypass, time: now };
+  throughput = null;
+  if (!previous || previous.source !== source) return;
+  const seconds = (now - previous.time) / 1000;
+  if (seconds <= 0 || seconds > 10 || status.rx < previous.rx || status.tx < previous.tx) return;
+  throughput = { rx: (status.rx - previous.rx) * 8 / seconds, tx: (status.tx - previous.tx) * 8 / seconds };
+  if (bypass && previous.bypass && bypass.rx >= previous.bypass.rx && bypass.tx >= previous.bypass.tx) {
+    throughput.bypass = { rx: (bypass.rx - previous.bypass.rx) * 8 / seconds,
+                          tx: (bypass.tx - previous.bypass.tx) * 8 / seconds };
+  }
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+}
+
+function renderStatus() {
+  if (!st) return;
+  $("dot").className = "dot " + st.phase;
+  const c = st.connection;
+  const want = regions.find(r => r.id === st.desired_region);
+  let head = "", det = [];
+  if (st.phase === "connected") { head = `${flag(c.country)} ${label({ name: c.region_name, country: c.country })}`; det.push(`VPN on · ${c.server_cn}`);
+    if (st.handshake_age != null) det.push(`handshake ${st.handshake_age}s ago`); }
+  else if (st.phase === "connecting") { head = `Connecting to ${want ? want.name : st.desired_region}…`; }
+  else if (st.phase === "fallback") { head = "⚠️ VPN down – direct internet"; det.push(st.message); }
+  else { head = "Direct internet (no VPN)"; }
+  if (st.traffic_available) {
+    const bypassTotals = st.phase === "connected"
+      ? st.bypass ? ` (bypass ↓${fmtBytes(st.bypass.rx)} ↑${fmtBytes(st.bypass.tx)})` : " (bypass unavailable)"
+      : "";
+    det.push(`${st.phase === "connected" ? "" : "TV link totals · "}↓${fmtBytes(st.rx)} ↑${fmtBytes(st.tx)}${bypassTotals}`);
+    const bypassRate = st.phase === "connected" && st.bypass
+      ? throughput?.bypass ? ` (bypass ↓${fmtRate(throughput.bypass.rx)} ↑${fmtRate(throughput.bypass.tx)})` : " (bypass measuring…)"
+      : "";
+    det.push((throughput ? `Current · ↓${fmtRate(throughput.rx)} ↑${fmtRate(throughput.tx)}` : "Current · measuring…") + bypassRate);
+  }
+  else det.push("Traffic unavailable");
+  if (!st.tv_link) det.push("TV cable not connected");
+  $("headline").textContent = head;
+  $("detail").textContent = det.join(" · ");
+  const ip = st.public_ip;
+  $("ipline").textContent = ip ? `Public IP ${ip.ip} · ${[ip.city, ip.country].filter(Boolean).join(", ")} · ${ip.org || ""}` : "";
+  $("btnDirect").disabled = st.desired_region === null && st.phase === "direct";
+  if (!st.credentials) $("credsCard").classList.remove("hidden");
+  renderRegions();
+}
+
+function li(r) {
+  const el = document.createElement("li");
+  if (st && st.desired_region === r.id) el.className = "active";
+  el.innerHTML = `<span class="flag">${flag(r.country)}</span><span class="name"></span><button class="star ${favs.includes(r.id) ? "on" : ""}">★</button>`;
+  el.querySelector(".name").textContent = r.label;
+  el.querySelector(".name").onclick = el.querySelector(".flag").onclick = () => connect(r);
+  el.querySelector(".star").onclick = e => { e.stopPropagation();
+    favs = favs.includes(r.id) ? favs.filter(x => x !== r.id) : [...favs, r.id];
+    localStorage.setItem("favs", JSON.stringify(favs)); renderRegions(); };
+  return el;
+}
+
+function renderRegions() {
+  const q = $("search").value.trim().toLowerCase();
+  const match = r => !q || r.label.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || r.country.toLowerCase() === q;
+  const f = regions.filter(r => favs.includes(r.id) && match(r));
+  $("favs").replaceChildren(...f.map(li));
+  $("favHdr").classList.toggle("hidden", f.length === 0);
+  $("regions").replaceChildren(...regions.filter(match).map(li));
+}
+
+async function connect(r) {
+  try { await api("/api/connect", { region_id: r.id }); trafficSample = throughput = null; st.phase = "connecting"; st.desired_region = r.id; renderStatus(); }
+  catch (e) { alert(e.message); }
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try { st = await api("/api/status"); updateTraffic(st, performance.now()); renderStatus(); }
+  catch (e) { trafficSample = throughput = null; $("headline").textContent = "Router unreachable"; }
+  finally { polling = false; }
+}
+
+async function loadRegions() {
+  try { regions = (await api("/api/regions")).map(r => ({ ...r, label: label(r) })).sort((a, b) => a.label.localeCompare(b.label)); renderRegions(); }
+  catch (e) { $("regions").innerHTML = `<li class="err"></li>`; $("regions").firstChild.textContent = e.message; setTimeout(loadRegions, 5000); }
+}
+
+$("search").oninput = renderRegions;
+$("btnDirect").onclick = async () => { await api("/api/disconnect", {}); poll(); };
+$("btnIp").onclick = async () => { $("ipline").textContent = "Checking…"; const j = await api("/api/publicip", {}); if (st) st.public_ip = j.public_ip; renderStatus(); };
+$("btnCredsShow").onclick = () => $("credsCard").classList.toggle("hidden");
+$("btnCreds").onclick = async () => {
+  $("credsMsg").textContent = "Checking with PIA…";
+  try { await api("/api/credentials", { username: $("user").value, password: $("pass").value });
+    $("credsMsg").textContent = "Saved ✓"; $("pass").value = ""; setTimeout(() => $("credsCard").classList.add("hidden"), 1000); poll(); }
+  catch (e) { $("credsMsg").textContent = e.message; }
+};
+
+loadRegions(); poll(); setInterval(poll, 3000);
+</script>
+</body>
+</html>

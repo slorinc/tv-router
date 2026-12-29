@@ -1,0 +1,6 @@
+# Home-LAN hosts the TV may reach DIRECTLY (not through the VPN), all ports.
+# One private IPv4 address or CIDR (/16 or smaller network) per line.
+# Everything else on the home LAN stays blocked for the TV.
+# Add your own host, for example: 192.168.50.20  # Plex server
+# The installer uses this as a default only when no config already exists.
+# After editing /etc/tvrouter/lan-allow.conf: sudo systemctl restart tvrouter-web

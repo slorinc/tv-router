@@ -1,0 +1,66 @@
+#!/usr/sbin/nft -f
+# TV router firewall. TV subnet 10.42.0.0/24 on the USB dongle; WAN = wan0 (built-in), TV = tv0 (USB dongle); VPN = wg0.
+define TV_NET = 10.42.0.0/24
+define TV_GW = 10.42.0.1
+define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 }
+
+table inet tvrouter
+delete table inet tvrouter
+
+table inet tvrouter {
+	# Home-LAN hosts the TV may reach directly (not via VPN). Filled from /etc/tvrouter/lan-allow.conf
+	set lan_allow {
+		type ipv4_addr
+		flags interval
+	}
+
+	set svt_bypass {
+		type ipv4_addr
+		flags timeout
+		timeout 1d
+	}
+
+	counter bypass_rx {}
+	counter bypass_tx {}
+
+	chain input {
+		type filter hook input priority filter; policy accept;
+		ip saddr $TV_NET ct state established,related accept
+		ip saddr $TV_NET udp dport { 53, 67 } accept
+		ip saddr $TV_NET tcp dport 53 accept
+		ip saddr $TV_NET icmp type echo-request accept
+		ip saddr $TV_NET drop
+		# No IPv6 from the TV side at all
+		iifname "tv0" meta nfproto ipv6 drop
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		tcp flags syn tcp option maxseg size set rt mtu
+		iifname "tv0" oifname "wan0" ip saddr $TV_NET ip daddr != $PRIVATE counter name bypass_tx
+		iifname "tv0" oifname "wan0" ip saddr $TV_NET ip daddr $PRIVATE ip daddr @lan_allow counter name bypass_tx
+		iifname "wan0" oifname "tv0" ip daddr $TV_NET ip saddr != $PRIVATE ct state established,related counter name bypass_rx
+		iifname "wan0" oifname "tv0" ip daddr $TV_NET ip saddr $PRIVATE ip saddr @lan_allow ct state established,related counter name bypass_rx
+		ct state established,related accept
+		ip saddr $TV_NET ip daddr @lan_allow oifname "wan0" accept
+		ip saddr $TV_NET ip daddr $PRIVATE drop
+		ip saddr $TV_NET oifname { "wan0", "wg0" } accept
+	}
+
+	chain route_svt {
+		type filter hook prerouting priority mangle;
+		iifname "tv0" ip saddr $TV_NET ip daddr @svt_bypass meta mark set 0x535654
+	}
+
+	chain prerouting {
+		type nat hook prerouting priority dstnat;
+		# Force TV DNS (even hardcoded 8.8.8.8 etc.) through the Pi's resolver
+		ip saddr $TV_NET ip daddr != $TV_GW udp dport 53 dnat ip to $TV_GW
+		ip saddr $TV_NET ip daddr != $TV_GW tcp dport 53 dnat ip to $TV_GW
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat;
+		ip saddr $TV_NET oifname { "wan0", "wg0" } masquerade
+	}
+}

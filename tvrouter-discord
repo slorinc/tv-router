@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+"""Configure the Discord webhook without exposing it in shell history or arguments."""
+import getpass
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, "/opt/tvrouter/app")
+from alerts import DISCORD_FILE, valid_discord_url
+
+if os.geteuid() != 0:
+    sys.exit("Run as root: sudo tvrouter-discord")
+
+url = getpass.getpass("Discord webhook URL (input hidden; leave blank to keep current setting): ").strip()
+if not url:
+    sys.exit(0)
+if not valid_discord_url(url):
+    sys.exit("Invalid Discord webhook URL; configuration unchanged.")
+
+DISCORD_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+fd, name = tempfile.mkstemp(prefix=".discord-webhook-", dir=DISCORD_FILE.parent)
+try:
+    with os.fdopen(fd, "w") as file:
+        file.write(url + "\n")
+    os.replace(name, DISCORD_FILE)
+finally:
+    if os.path.exists(name):
+        os.unlink(name)
+print("Discord webhook saved with root-only permissions.")
