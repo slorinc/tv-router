@@ -2,15 +2,28 @@
 
 Turns a Raspberry Pi into a small router for a TV. The TV's traffic goes through a PIA WireGuard tunnel to the country you pick on your phone. Everything else on your network is unaffected.
 
-```
-                     ┌────────────────── Raspberry Pi 3 B+ ──────────────────┐
-home router ─────────┤ wan0 (built-in Ethernet)          tv0 (USB dongle) ├──── TV
-192.168.50.0/24      │ DHCP client                  10.42.0.1/24, DHCP srv│
-                     │         ▲                              │           │
-                     │         │ direct / fallback            ▼           │
-                     │         └──────── policy routing ──── wg0 ─────────┼──► PIA (WireGuard)
-                     └───────────────────────────────────────────────────┘
-phone ──► http://<pi-hostname>.local/  (web UI on the Pi, home LAN only)
+```mermaid
+flowchart LR
+    TV["TV"]
+    Phone["Phone on home LAN"]
+    Home["Home router<br/>192.168.50.0/24 (example)"]
+    Internet["Internet"]
+    PIA["PIA WireGuard server"]
+
+    subgraph Pi["Raspberry Pi 3 B+"]
+        TVPort["tv0: USB Ethernet<br/>10.42.0.1/24, DHCP server"]
+        Routing["Policy routing"]
+        Tunnel["wg0: WireGuard"]
+        WAN["wan0: built-in Ethernet<br/>DHCP client"]
+        UI["Web UI<br/>pi-hostname.local"]
+    end
+
+    TV --> TVPort --> Routing
+    Routing -->|Direct / fallback| WAN
+    Routing -->|VPN| Tunnel -->|Encrypted traffic| WAN
+    WAN --> Home --> Internet
+    Internet -.->|WireGuard tunnel| PIA
+    Phone -->|HTTP over home LAN| UI
 ```
 
 A true layer-2 bridge can't send traffic through a VPN. So the TV side is its own small routed subnet (`10.42.0.0/24`) with NAT, and the TV just sees "a router".
