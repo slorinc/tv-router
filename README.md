@@ -321,7 +321,7 @@ It cleans up after itself. What has been verified on the real Pi:
 | Reboot with a location selected: reconnects on its own | ✔ |
 | Reboot with the dongle plugged in: stable `wan0`/`tv0` names, SSH up | ✔ |
 
-Not yet tested: a real TV on the real dongle. Set the TV to DHCP and check `cat /var/lib/misc/dnsmasq.leases`.
+Tested with an LG OLED55B7V. Set the TV to DHCP and check `cat /var/lib/misc/dnsmasq.leases`.
 
 ### Manual failure test (VPN down → fallback)
 PIA's WireGuard servers use UDP port 1337, so blocking it simulates a dead tunnel:
